@@ -1,0 +1,96 @@
+![Leonida Menu: PC port for GTA VI on VODKA + VISE](docs/images/thumbnail.png)
+
+# Leonida Menu (PC port)
+
+A PC port of **Leonida Menu v0.7**, the PS5 mod menu by **AlexZero**, for GTA VI 1.0.2.1 running on
+[VODKA](https://github.com/skuza-oss/vodka) with the [VISE](https://github.com/letilav0/VISE) script host.
+
+The PS5 menu calls PS5 game addresses directly, so none of its code is reused. This is a rewrite in Luau
+that follows the original's menu tree, row names, defaults and behaviour, using the natives VISE exposes
+on PC.
+
+Ported by Tunczzzz. Original menu and design by AlexZero (goodfeelings.cc).
+
+## Screenshots
+
+![The Main Menu in game](docs/images/main-menu.jpg)
+
+<img src="docs/images/menu-closeup.png" alt="The menu panel up close" width="380">
+
+The screenshots show the header and footer artwork (crocodile, palms, title, hearts) that was redrawn
+from AlexZero's menu. That artwork is not in this repo; see "Header artwork" below.
+
+## What works
+
+The port covers all 15 sections of v0.7: Self, Player Model, Stats, Wanted Level, Vehicle, Teleport,
+Weapon, World, Object Spooner, Bodyguard, Animations, Fun, Inspector, Community XML and Misc / Settings.
+
+| Rows | Count |
+|---|---|
+| Work as on PS5 | 1,314 |
+| Work in the closest way PC allows | 409 |
+| PS5 only (shown greyed) | 72 |
+| Not available on PC (shown greyed) | 43 |
+
+## Requirements
+
+- GTA VI 1.0.2.1 (Xbox Series build) running on VODKA
+- VISE 0.9.0 installed in VODKA's `bin` folder, with `enable_luau_watch = true` in `vise.ini`
+
+## Install
+
+Copy everything inside this repo's `scripts` folder into VODKA's `bin\scripts` folder, keeping the folder
+structure. Copy `lib\leonida` first and `leonida_menu.luau` last: VISE starts the menu as soon as that
+file appears, and it needs the library to be there already.
+
+The game does not need a restart. `vise.log` shows `leonida: ready: 15/15 sections` when the menu has
+loaded.
+
+### Fonts (optional)
+
+The menu looks best with Barlow Condensed Bold and Barlow SemiBold (SIL Open Font License). Put
+`BarlowCondensed-Bold.ttf` and `Barlow-SemiBold.ttf` in `bin\scripts\lib\leonida\fonts\`. Without them
+the menu falls back to the overlay's default font.
+
+### Header artwork (optional)
+
+Without artwork the header and footer are plain gradients with the title as text. To use your own
+pictures, add PNG files with these names to `bin\scripts\lib\leonida\art\`:
+
+`header_croc_mask_2x.png`, `header_palm_mask_2x.png`, `title_leonida_2x.png`,
+`link_goodfeelings_2x.png`, `footer_palm_left_mask_2x.png`, `footer_palm_right_mask_2x.png`,
+`heart_2x.png`
+
+The 86 row icons and the gradients in `art\` were drawn for this port and are included.
+
+## Controls
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Open / close | R3 + D-pad Right | F9 |
+| Move | D-pad Up / Down | Arrow keys |
+| Change a value | D-pad Left / Right | Arrow keys |
+| Select | Cross | Enter |
+| Back | Circle | Backspace |
+| Extra option | Square | Space |
+| Switch tabs | L1 / R1 | Q / E |
+
+The open combo can be changed in Settings > Open menu.
+
+## Known issues
+
+- In a car, D-pad Up in the menu can also bring up the in-game phone.
+- "Remove tracker (no police)" is on by default and causes a short stutter when you get into a car.
+- The menu's own settings are stored in `bin\scripts\.data\leonida_menu.json`. Delete that file to reset
+  them.
+
+## Credits
+
+- **AlexZero** and goodfeelings: the original Leonida Menu for PS5, its design, menu tree and wording.
+- **letilav0/VISE** (MIT) and **ACDevkit/Kerosene** (MIT): native usage, catalogues and techniques that
+  parts of this port are adapted from.
+- **GTADB.ORG** and contributors: place and landmark positions (CC BY 4.0).
+
+The full list, file by file, is in [docs/CREDITS.md](docs/CREDITS.md).
+
+This project is not affiliated with AlexZero, Rockstar Games or Take-Two Interactive.
