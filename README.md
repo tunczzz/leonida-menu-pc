@@ -73,13 +73,16 @@ The 86 row icons, the gradients and the footer heart in `art\` were drawn for th
 | Extra option | Square | Space |
 | Switch tabs | L1 / R1 | Q / E |
 
-The open combo can be changed in Settings > Open menu.
+The open combo can be changed in Settings > Open menu. Settings also has "Circle closes the menu"
+(off by default): when on, Circle closes the whole menu from any page instead of going back one page.
 
 ## Known issues
 
 - If VISE cannot see your controller (for example a DualSense that VODKA reads directly), the menu
   reads the buttons through the game, and in a car D-pad Up can also bring up the in-game phone.
-  With a controller VISE can see, or on the keyboard, the game does not react while the menu is open.
+  With a controller VISE can see, or on the keyboard, the game does not react while the menu is open:
+  the phone, the HUD reveal on D-pad Down, the camera menu on a held D-pad Down and the phone-app
+  shortcut on a held D-pad Up are all blocked.
 - "Remove tracker (no police)" is on by default and causes a short stutter when you get into a car.
 - The menu's own settings are stored in `bin\scripts\.data\leonida_menu.json`. Delete that file to reset
   them.

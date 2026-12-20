@@ -3299,6 +3299,16 @@ local function build_settings()
         help = "Second button (held) of the open combo.",
         on_change = combo_changed,
     })
+    R.back_closes = p:toggle({
+        label = "Circle closes the menu",
+        default = false,
+        keep_on_disable_all = true,
+        help = "On: Circle closes the whole menu from any page. Off: Circle goes back one page.",
+        on_change = function(v)
+            L.back_closes = v == true
+            L.store_set("backCloses", v == true)
+        end,
+    })
     p:separator("Language")
     R.lang = p:toggle({
         label = "Language file",
@@ -3388,6 +3398,10 @@ function S.init(lib: any)
     end
     custom_load()
     songs_load()
+    if L.store_get("backCloses") == true then
+        R.back_closes.value = true
+        L.back_closes = true
+    end
     local op = L.store_get("openPad")
     if type(op) == "table" and OPEN_LEFT[op.l] ~= nil and OPEN_RIGHT[op.r] ~= nil then
         R.open_left.value = op.l

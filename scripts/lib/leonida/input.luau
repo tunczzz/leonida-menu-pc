@@ -110,6 +110,23 @@ local BLOCK: { number } = {
     0x22E0F7E7,
     0x9785CE13, -- radio
     0x889A626F, -- vehicle weapon
+    0x733901F3, -- weapon special (D-pad Up held opens a game menu, live 2026-12-20)
+    0x50BA1A77, -- weapon special two
+    0xC1989F95, -- quick use item (D-pad Right)
+    0x73846677, -- detonate (D-pad Right)
+    0xE6360A8E, -- pickup
+    0x7ABC6A66, -- sniper zoom
+    0xB5EEEFB7, -- melee block
+    0xCDC4E4E9, -- skip cutscene (Cross)
+    0x27D1C284, -- loot
+    0xCF8A4ECA, -- reveal HUD (a D-pad Down tap flashes the health / status display, live 2026-12-20)
+    0x7DBCD016, -- drop weapon (D-pad Down held)
+    0x7A9093DE, -- cinematic slowmo (hold D-pad Down: the game's cinematic camera menu, live 2026-12-20)
+    0xD3D76761, -- veh cin cam
+    0x643B8F29, -- veh cinematic up only
+    0x7D4F3EC3, -- veh cinematic down only
+    0x92A0331C, -- veh cinematic ud
+    0x299E7EC1, -- veh cinematic lr
 }
 
 -- Keys that VODKA's mapper turns into pad presses (bindings.ini); while one is held
@@ -161,6 +178,76 @@ local GAME_PAD: { [string]: { number } } = {
     LT = { 0xF84FA74F },
 }
 
+-- Helper block: plugins/wheel-input.asi (0.4+) reads a DualSense as raw HID next to the
+-- game and publishes its buttons in a memory block (layout: its lib.rs). With it the menu
+-- reads the real buttons, so every game control (the phone too) can be switched off while
+-- the menu is open. Optional: without the plugin nothing here is used.
+local HELPER_ADDRS = { 0x057570000000, 0x057571000000, 0x057572000000 }
+local HELPER_MAGIC = 0x4C454857
+local HELPER_BIT: { [string]: number } = {
+    DPAD_UP = 0x1, DPAD_DOWN = 0x2, DPAD_LEFT = 0x4, DPAD_RIGHT = 0x8,
+    A = 0x10, B = 0x20, X = 0x40, Y = 0x80,
+    LB = 0x100, RB = 0x200, LT = 0x400, RT = 0x800,
+    BACK = 0x1000, START = 0x2000, LS = 0x4000, RS = 0x8000,
+}
+local helper = { addr = nil :: number?, buttons = 0, seq = -1, seen = -1.0, read_at = -1.0, scan_at = -10.0, said = false }
+
+local function now_s(): number
+    local ok, ms = pcall(vise.perf.now_ms)
+    if ok and type(ms) == "number" and ms >= 0 then
+        return ms / 1000
+    end
+    return -1
+end
+
+local function helper_read(a: number): boolean
+    local ok, b = pcall(vise.memory.read, a, 80)
+    if not ok or b == nil or buffer.readu32(b, 0) ~= HELPER_MAGIC or buffer.readu32(b, 48) < 4 then
+        return false
+    end
+    local seq = buffer.readu32(b, 64)
+    if seq ~= helper.seq then
+        helper.seq = seq
+        helper.seen = helper.read_at
+        helper.buttons = buffer.readu32(b, 68)
+    end
+    return true
+end
+
+-- True while the helper publishes fresh DualSense reports (one read per ~4 ms at most).
+local HELPER_ON = true
+local function helper_live(): boolean
+    if not HELPER_ON then
+        return false
+    end
+    local t = now_s()
+    if t < 0 then
+        return false
+    end
+    if t - helper.read_at >= 0.004 then
+        helper.read_at = t
+        local a = helper.addr
+        if a ~= nil then
+            if not helper_read(a) then
+                helper.addr = nil
+            end
+        elseif t - helper.scan_at >= 2 then
+            helper.scan_at = t
+            for _, cand in ipairs(HELPER_ADDRS) do
+                if helper_read(cand) then
+                    helper.addr = cand
+                    if not helper.said then
+                        helper.said = true
+                        vise.log("leonida: controller helper found: reading the DualSense buttons directly")
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return helper.addr ~= nil and helper.seq > 0 and t - helper.seen < 0.5
+end
+
 local function pad_down(b: string): boolean
     local ok, d = pcall(vise.input.pad_is_down, b)
     if ok and d == true then
@@ -168,6 +255,10 @@ local function pad_down(b: string): boolean
     end
     if pad_connected() then
         return false
+    end
+    if helper_live() then
+        local bit = HELPER_BIT[b]
+        return bit ~= nil and bit32.band(helper.buttons, bit) ~= 0
     end
     local list = GAME_PAD[b]
     if list == nil then
@@ -216,7 +307,7 @@ function I.poll(dt: number, use_game: boolean)
     table.clear(from_key)
     since_key += dt
     local kb_busy = I.keyboard_busy()
-    local have_pad = pad_connected()
+    local have_pad = pad_connected() or helper_live()
     local any_key = false
     for _, action in ipairs(ACTIONS) do
         local down = false
@@ -368,13 +459,56 @@ local BLOCK_SHARED: { number } = {
     0xF8982F00, -- lock-on
 }
 
+-- Full block: BLOCK_SHARED plus every game menu / D-pad action the menu would otherwise read
+-- (GAME_READ, GAME_PAD), so a held D-pad or a press does nothing in the game behind the menu.
+local BLOCK_FULL: { number } = {}
+do
+    local seen: { [number]: boolean } = {}
+    local function add(h: number)
+        if not seen[h] then
+            seen[h] = true
+            table.insert(BLOCK_FULL, h)
+        end
+    end
+    for _, h in ipairs(BLOCK) do
+        seen[h] = true
+    end
+    for _, h in ipairs(BLOCK_SHARED) do
+        add(h)
+    end
+    for _, list in pairs(GAME_READ) do
+        for _, h in ipairs(list) do
+            add(h)
+        end
+    end
+    for _, list in pairs(GAME_PAD) do
+        for _, h in ipairs(list) do
+            add(h)
+        end
+    end
+end
+
+-- FRONTEND up, down, left, right, accept, cancel, X, LB, RB
+local EXCLUSIVE: { number } = { 0x6319DB71, 0x05CA7C52, 0xA65EBAB4, 0xDEB34313, 0xC7B5340A, 0x156F7119, 0x6DB8C62F, 0xE885EF16, 0x17BEC168 }
+local EXCLUSIVE_SET: { [number]: boolean } = {}
+for _, h in ipairs(EXCLUSIVE) do
+    EXCLUSIVE_SET[h] = true
+end
+
 function I.block_game()
     for _, h in ipairs(BLOCK) do
         pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
     end
-    if pad_connected() or I.device == "keyboard" then
-        for _, h in ipairs(BLOCK_SHARED) do
-            pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
+    if pad_connected() or helper_live() or I.device == "keyboard" then
+        for _, h in ipairs(BLOCK_FULL) do
+            if not EXCLUSIVE_SET[h] then
+                pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
+            end
+        end
+        -- the FRONTEND actions of the menu's buttons are made exclusive: whatever else the game
+        -- has on the same button (hold D-pad Up = a phone app shortcut, ...) is ignored this frame
+        for _, h in ipairs(EXCLUSIVE) do
+            pcall(vise.native.call, "PAD::SET_INPUT_EXCLUSIVE", "i32,u32->", 0, h)
         end
     end
 end

@@ -18,7 +18,8 @@ local ICON_BY_HASH: { [string]: string } = if icons_ok and type(icons_mod) == "t
 
 local L = {}
 
-L.VERSION = "0.7-pc.2"
+L.VERSION = "0.7-pc.3"
+L.back_closes = false -- Settings > Circle closes the menu
 L.TITLE = "Leonida"
 L.MAIN = "main"
 L.SAVELOAD = "set_save_load" -- docs/SPEC.md page id; misc_settings fills it, core adds the config rows
@@ -1921,7 +1922,13 @@ local function menu_input(dt: number, natives: boolean)
         end
     end
     if I.pressed("back") then
-        L.back()
+        -- Settings > "Circle closes the menu": the controller's back button closes the whole
+        -- menu from any page (Backspace on the keyboard still goes back one page)
+        if L.back_closes == true and I.pressed_pad("back") then
+            L.close()
+        else
+            L.back()
+        end
     end
 end
 
