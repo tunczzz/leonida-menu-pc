@@ -76,13 +76,10 @@ local GAME_READ: { [string]: { number } } = {
 -- Gameplay actions switched off while the menu is open (ui_kit_game.luau BLOCK list,
 -- without the two "move" actions).
 local BLOCK: { number } = {
-    -- 0x4CF871D0 phone is left on: disabling it also stops the menu's D-pad Up/Down in a car
-    -- (live 2026-12-19)
     0x0F39B3D4, -- radar mode
     0x972F8D1E, -- character wheel
     0xE8342FF2, -- multiplayer info
     0x580C4473, -- HUD special
-    -- 0xF1301666 vehicle headlight is left on: in a car it is how D-pad Right reads for the combo
     0xAC4BD4F1, -- wheel menu
     0xD9D0E1C0, -- jump
     0x8FFC75D6, -- sprint
@@ -102,8 +99,6 @@ local BLOCK: { number } = {
     0xD0842EDF, -- next weapon
     0xF78D7337, -- previous weapon
     0x7F8D09B8, -- next camera
-    -- 0x9959A6F0 look behind is left on: it is how R3 reads when VISE sees no pad
-    -- 0xF8982F00 lock-on is left on: in a car it is how D-pad Down reads
     0xF63A17F9,
     0x26A18F47,
     0x09A92B8B, -- lock-on options
@@ -361,9 +356,26 @@ end
 
 -- Switches the game's own use of the menu buttons off for this frame (pad 0).
 -- Script tick only. Call every tick while the menu is open.
+-- Actions the menu itself has to read when VISE sees no pad (VODKA reading a DualSense
+-- directly): disabling phone stops the GAME_MENU up/down actions in a car, look behind is
+-- R3, headlight is D-pad Right in a car, lock-on is D-pad Down in a car (live 2026-12-19).
+-- With a pad VISE can read, or on the keyboard, the menu reads the buttons / keys itself,
+-- so these are switched off too and the game does not react behind the menu.
+local BLOCK_SHARED: { number } = {
+    0x4CF871D0, -- phone
+    0x9959A6F0, -- look behind
+    0xF1301666, -- vehicle headlight
+    0xF8982F00, -- lock-on
+}
+
 function I.block_game()
     for _, h in ipairs(BLOCK) do
         pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
+    end
+    if pad_connected() or I.device == "keyboard" then
+        for _, h in ipairs(BLOCK_SHARED) do
+            pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
+        end
     end
 end
 

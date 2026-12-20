@@ -46,11 +46,10 @@ file appears, and it needs the library to be there already.
 The game does not need a restart. `vise.log` shows `leonida: ready: 15/15 sections` when the menu has
 loaded.
 
-### Fonts (optional)
+### Fonts
 
-The menu looks best with Barlow Condensed Bold and Barlow SemiBold (SIL Open Font License). Put
-`BarlowCondensed-Bold.ttf` and `Barlow-SemiBold.ttf` in `bin\scripts\lib\leonida\fonts\`. Without them
-the menu falls back to the overlay's default font.
+The menu's fonts, Barlow Condensed Bold and Barlow SemiBold, are included in `lib\leonida\fonts\`
+(SIL Open Font License, see `OFL.txt` there).
 
 ### Header artwork (optional)
 
@@ -58,10 +57,9 @@ Without artwork the header and footer are plain gradients with the title as text
 pictures, add PNG files with these names to `bin\scripts\lib\leonida\art\`:
 
 `header_croc_mask_2x.png`, `header_palm_mask_2x.png`, `title_leonida_2x.png`,
-`link_goodfeelings_2x.png`, `footer_palm_left_mask_2x.png`, `footer_palm_right_mask_2x.png`,
-`heart_2x.png`
+`link_goodfeelings_2x.png`, `footer_palm_left_mask_2x.png`, `footer_palm_right_mask_2x.png`
 
-The 86 row icons and the gradients in `art\` were drawn for this port and are included.
+The 86 row icons, the gradients and the footer heart in `art\` were drawn for this port and are included.
 
 ## Controls
 
@@ -79,10 +77,29 @@ The open combo can be changed in Settings > Open menu.
 
 ## Known issues
 
-- In a car, D-pad Up in the menu can also bring up the in-game phone.
+- If VISE cannot see your controller (for example a DualSense that VODKA reads directly), the menu
+  reads the buttons through the game, and in a car D-pad Up can also bring up the in-game phone.
+  With a controller VISE can see, or on the keyboard, the game does not react while the menu is open.
 - "Remove tracker (no police)" is on by default and causes a short stutter when you get into a car.
 - The menu's own settings are stored in `bin\scripts\.data\leonida_menu.json`. Delete that file to reset
   them.
+
+## Troubleshooting
+
+**The menu does not open.** Open `bin\vise.log` and look for lines starting with `leonida:`.
+
+- No `leonida:` lines at all: the files are not in `bin\scripts`, or `enable_luau_watch = true` is
+  missing from `vise.ini`.
+- `leonida: Leonida Menu ... starting` but no `leonida: ready: 15/15 sections`: the menu loads one
+  section per game tick, and ticks only run once you are in the game world on GTA VI 1.0.2.1. Load a
+  save first.
+- `leonida: ready` is there: F9 only works while the game window has focus, and the controller combo
+  is R3 held, then D-pad Right. Opening it logs `leonida: combo: menu opened`.
+
+If it still does not open, attach your `vise.log` to an issue.
+
+**Blur behind the menu.** Settings > Layout > Show > Blur blurs the game behind the menu (off by
+default). It uses the game's own pause-menu blur, which covers the whole screen.
 
 ## Credits
 

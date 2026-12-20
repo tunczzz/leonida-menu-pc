@@ -18,7 +18,7 @@ local ICON_BY_HASH: { [string]: string } = if icons_ok and type(icons_mod) == "t
 
 local L = {}
 
-L.VERSION = "0.7-pc.1"
+L.VERSION = "0.7-pc.2"
 L.TITLE = "Leonida"
 L.MAIN = "main"
 L.SAVELOAD = "set_save_load" -- docs/SPEC.md page id; misc_settings fills it, core adds the config rows
