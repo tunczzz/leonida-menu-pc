@@ -20,6 +20,7 @@
 --     VISE Menu trainer.cpp "Audio & Radio"; docs/re-deep/explosions-radio-weapons-1.0.2.1.md.
 --   Header / footer pictures: vise.ui.draw_image (png / jpg / jpeg / bmp / gif under scripts\).
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local S = {}
 
 local L: any = nil
@@ -74,12 +75,12 @@ local function safe(tag: string, fn: any, ...: any)
 end
 
 local function pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
+    local ok, d = pcall(PADX.is_down, b)
     return ok and d == true
 end
 
 local function pad_pressed(b: string): boolean
-    local ok, d = pcall(vise.input.pad_just_pressed, b)
+    local ok, d = pcall(PADX.just_pressed, b)
     return ok and d == true
 end
 

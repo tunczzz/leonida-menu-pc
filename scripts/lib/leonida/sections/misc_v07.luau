@@ -27,6 +27,7 @@
 --   Story mission list (read only): vise.story.list_missions / flow_active_* (VISE docs/story-flow.md).
 --   Drunk walk: PED::_SET_PED_DRUNKNESS / _RESET_PED_DRUNKNESS, AUDIO::SET_PED_IS_DRUNK (the v0.5b Fun code).
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local S = {}
 
 local CAM = require("leonida/sections/misc_v07_cam")
@@ -91,12 +92,12 @@ local function asset_hash(label: string): number
 end
 
 local function pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
+    local ok, d = pcall(PADX.is_down, b)
     return ok and d == true
 end
 
 local function pad_pressed(b: string): boolean
-    local ok, d = pcall(vise.input.pad_just_pressed, b)
+    local ok, d = pcall(PADX.just_pressed, b)
     return ok and d == true
 end
 

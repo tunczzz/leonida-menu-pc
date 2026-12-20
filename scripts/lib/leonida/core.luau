@@ -18,7 +18,7 @@ local ICON_BY_HASH: { [string]: string } = if icons_ok and type(icons_mod) == "t
 
 local L = {}
 
-L.VERSION = "0.7-pc.5"
+L.VERSION = "0.7-pc.6"
 L.back_closes = false -- Settings > Circle closes the menu
 L.TITLE = "Leonida"
 L.MAIN = "main"
@@ -385,6 +385,11 @@ end
 
 function L.ped_changed(): boolean
     return state.ped_changed
+end
+
+-- True while a text box of the menu is being typed in (keys belong to it then).
+function L.typing(): boolean
+    return state.textbox ~= nil
 end
 
 function L.is_open(): boolean

@@ -221,7 +221,8 @@ local function fly_tick(v: string, dt: number)
         fly.mode = 0
     end
     local now = L.time()
-    local r1 = not L.is_open() and is_driver(v) and not is_aircraft(v) and pad_pressed("RB")
+    -- R1 on the controller, E on the keyboard
+    local r1 = not L.is_open() and is_driver(v) and not is_aircraft(v) and (pad_pressed("RB") or V.key_pressed("E"))
     if r1 then
         if fly.mode == 0 then
             fly.mode = 1
@@ -249,7 +250,7 @@ local function fly_tick(v: string, dt: number)
     fly.speed = math.clamp(fly.speed, 0, top)
     local vz = 0
     if fly.mode == 1 then
-        if not L.is_open() and is_driver(v) and pad_down("RB") then
+        if not L.is_open() and is_driver(v) and (pad_down("RB") or V.key_down("E")) then
             vz = 9
         end
     else
@@ -1162,7 +1163,7 @@ local function build_driving()
     })
     rows.fly = veh_toggle(page, {
         label = "Flying car (R1 up, R1 twice glides down)",
-        help = "R1 lifts off and climbs, R1 twice glides down; steer with the stick, R2 / L2 speed.",
+        help = "R1 lifts off and climbs, R1 twice glides down; steer with the stick, R2 / L2 speed. Keyboard: E for R1, A / D steer, W / S speed.",
         apply = function(v, on)
             if on then
                 L.log("vfly on: fly (R1 lifts off)")

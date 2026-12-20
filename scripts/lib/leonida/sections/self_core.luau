@@ -7,6 +7,7 @@
 -- Native sources: see the header of self.luau (VISE 0.9.0 scripts and VISE Menu source,
 -- Kerosene src/player.cpp / src/game.cpp, the project's proven calls in fun_lib.luau).
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local C = {}
 
 C.L = nil :: any
@@ -287,25 +288,28 @@ function C.key_pressed(k: string): boolean
 end
 
 function C.pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
+    local ok, d = pcall(PADX.is_down, b)
     return ok and d == true
 end
 
 function C.pad_pressed(b: string): boolean
-    local ok, d = pcall(vise.input.pad_just_pressed, b)
+    local ok, d = pcall(PADX.just_pressed, b)
     return ok and d == true
 end
 
 function C.pad_axis(a: string): number
-    local ok, v = pcall(vise.input.pad_axis, a)
+    local ok, v = pcall(PADX.axis, a)
     if ok and type(v) == "number" then
         return v
     end
     return 0
 end
 
+-- True while a text box of the menu is open. (It used to ask input.keyboard_busy, which is true while any
+-- key VODKA maps to the pad is held: W, A, S, D, E, Q, Shift ... so holding a flight key switched the
+-- keyboard flight off, live 2026-12-20.)
 function C.typing(): boolean
-    local ok, busy = pcall(C.L.input.keyboard_busy)
+    local ok, busy = pcall(C.L.typing)
     return ok and busy == true
 end
 

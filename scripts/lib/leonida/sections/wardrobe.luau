@@ -19,6 +19,7 @@
 -- pcall-wrapped; nothing saves the game (no wardrobe grants, no stat or save natives); waits only in jobs.
 -- Data catalogues are loaded on the first open of a page (require inside pcall), never at menu start.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local S = {}
 local L: any = nil
 
@@ -2170,8 +2171,8 @@ local function cam_tick(dt: number, row: any)
         pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 300, true, false, 0)
         cam.shown = true
     end
-    local okx, rx = pcall(vise.input.pad_axis, "RX")
-    local oky, ry = pcall(vise.input.pad_axis, "RY")
+    local okx, rx = pcall(PADX.axis, "RX")
+    local oky, ry = pcall(PADX.axis, "RY")
     rx = if okx and type(rx) == "number" then rx else 0
     ry = if oky and type(ry) == "number" then ry else 0
     if math.abs(rx) < 0.15 then

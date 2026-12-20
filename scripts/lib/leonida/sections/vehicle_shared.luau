@@ -18,6 +18,7 @@
 -- VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE after taking the slot's current item off, and remembers the item it
 -- replaced so "stock" / switching off puts it back.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local V = {}
 local L: any = nil
 
@@ -165,17 +166,27 @@ function V.same_model(a: any, b: any): boolean
 end
 
 function V.pad_down(b: string): boolean
-    local ok, v = pcall(vise.input.pad_is_down, b)
+    local ok, v = pcall(PADX.is_down, b)
     return ok and v == true
 end
 
 function V.pad_pressed(b: string): boolean
-    local ok, v = pcall(vise.input.pad_just_pressed, b)
+    local ok, v = pcall(PADX.just_pressed, b)
     return ok and v == true
 end
 
+function V.key_down(k: string): boolean
+    local ok, d = pcall(vise.input.is_down, k)
+    return ok and d == true
+end
+
+function V.key_pressed(k: string): boolean
+    local ok, d = pcall(vise.input.just_pressed, k)
+    return ok and d == true
+end
+
 function V.pad_axis(a: string): number
-    local ok, v = pcall(vise.input.pad_axis, a)
+    local ok, v = pcall(PADX.axis, a)
     if ok and type(v) == "number" and v == v then
         return v
     end
@@ -259,7 +270,14 @@ function V.drive_input(v: string?): (number, number, number)
     if math.abs(lx) < 0.15 then
         lx = 0
     end
-    return lx, math.max(0, V.pad_axis("RT")), math.max(0, V.pad_axis("LT"))
+    local rt, lt = math.max(0, V.pad_axis("RT")), math.max(0, V.pad_axis("LT"))
+    -- keyboard: A / D steer, W / S speed (the controller wins while it gives any input)
+    if lx == 0 and rt == 0 and lt == 0 then
+        lx = (if V.key_down("D") then 1 else 0) - (if V.key_down("A") then 1 else 0)
+        rt = if V.key_down("W") then 1 else 0
+        lt = if V.key_down("S") then 1 else 0
+    end
+    return lx, rt, lt
 end
 
 -- The vehicle the player is in, once per tick.

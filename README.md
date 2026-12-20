@@ -78,7 +78,9 @@ The open combo can be changed in Settings > Open menu. Settings also has "Circle
 
 ## Known issues
 
-- If VISE cannot see your controller (for example a DualSense that VODKA reads directly), the menu
+- If VISE cannot see your controller (for example a DualSense that VODKA reads directly), features
+  driven by controller buttons (Flying car, No clip, Superman, car jump, hotkeys) get no input; use the
+  keyboard for those (No clip: W/A/S/D, E/Q, Shift; Flying car: E, A/D, W/S). The menu itself then
   reads the buttons through the game, and in a car D-pad Up can also bring up the in-game phone.
   With a controller VISE can see, or on the keyboard, the game does not react while the menu is open:
   the phone, the HUD reveal on D-pad Down, the camera menu on a held D-pad Down and the phone-app

@@ -31,6 +31,7 @@
 --
 -- Nothing here saves the game or writes save data.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local S = {}
 
 local L: any = nil -- the core API, set in init
@@ -1330,7 +1331,7 @@ local EXHAUST = {
 }
 
 local function throttle(): number
-    local ok, v = pcall(vise.input.pad_axis, "RT")
+    local ok, v = pcall(PADX.axis, "RT")
     local t = if ok and type(v) == "number" and v == v then math.max(0, v) else 0
     local okk, w = pcall(vise.input.is_down, "W")
     if okk and w == true then

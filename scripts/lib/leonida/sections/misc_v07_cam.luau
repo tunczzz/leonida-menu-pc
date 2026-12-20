@@ -18,6 +18,7 @@
 --   IS_CINEMATIC_CAM_RENDERING / _TRIGGER_CINEMATIC_CAM_EXIT: VISE docs/re-shards/hud-ui-camera-1.0.2.1.md.
 -- Nothing here saves the game or writes save data.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local C = {}
 
 local L: any = nil
@@ -57,12 +58,12 @@ local function on(row: any): boolean
 end
 
 local function pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
+    local ok, d = pcall(PADX.is_down, b)
     return ok and d == true
 end
 
 local function pad_pressed(b: string): boolean
-    local ok, d = pcall(vise.input.pad_just_pressed, b)
+    local ok, d = pcall(PADX.just_pressed, b)
     return ok and d == true
 end
 
@@ -77,7 +78,7 @@ local function key_pressed(k: string): boolean
 end
 
 local function axis(a: string): number
-    local ok, v = pcall(vise.input.pad_axis, a)
+    local ok, v = pcall(PADX.axis, a)
     if ok and type(v) == "number" and v == v then
         return math.clamp(v, -1, 1)
     end

@@ -11,6 +11,7 @@
 -- No natives. Loaded as its own section or by misc_settings (init runs once either way).
 -- Row notes: docs/sections_v07/settings_debug_radio.md.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local S = {}
 
 local L: any = nil
@@ -58,7 +59,7 @@ local function icon(h: number): string?
 end
 
 local function pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
+    local ok, d = pcall(PADX.is_down, b)
     return ok and d == true
 end
 

@@ -178,87 +178,18 @@ local GAME_PAD: { [string]: { number } } = {
     LT = { 0xF84FA74F },
 }
 
--- Helper block: plugins/wheel-input.asi (0.4+) reads a DualSense as raw HID next to the
--- game and publishes its buttons in a memory block (layout: its lib.rs). With it the menu
--- reads the real buttons, so every game control (the phone too) can be switched off while
--- the menu is open. Optional: without the plugin nothing here is used.
-local HELPER_ADDRS = { 0x057570000000, 0x057571000000, 0x057572000000 }
-local HELPER_MAGIC = 0x4C454857
-local HELPER_BIT: { [string]: number } = {
-    DPAD_UP = 0x1, DPAD_DOWN = 0x2, DPAD_LEFT = 0x4, DPAD_RIGHT = 0x8,
-    A = 0x10, B = 0x20, X = 0x40, Y = 0x80,
-    LB = 0x100, RB = 0x200, LT = 0x400, RT = 0x800,
-    BACK = 0x1000, START = 0x2000, LS = 0x4000, RS = 0x8000,
-}
-local helper = { addr = nil :: number?, buttons = 0, seq = -1, seen = -1.0, read_at = -1.0, scan_at = -10.0, said = false }
-
-local function now_s(): number
-    local ok, ms = pcall(vise.perf.now_ms)
-    if ok and type(ms) == "number" and ms >= 0 then
-        return ms / 1000
-    end
-    return -1
-end
-
-local function helper_read(a: number): boolean
-    local ok, b = pcall(vise.memory.read, a, 80)
-    if not ok or b == nil or buffer.readu32(b, 0) ~= HELPER_MAGIC or buffer.readu32(b, 48) < 4 then
-        return false
-    end
-    local seq = buffer.readu32(b, 64)
-    if seq ~= helper.seq then
-        helper.seq = seq
-        helper.seen = helper.read_at
-        helper.buttons = buffer.readu32(b, 68)
-    end
-    return true
-end
-
--- True while the helper publishes fresh DualSense reports (one read per ~4 ms at most).
-local HELPER_ON = true
-local function helper_live(): boolean
-    if not HELPER_ON then
-        return false
-    end
-    local t = now_s()
-    if t < 0 then
-        return false
-    end
-    if t - helper.read_at >= 0.004 then
-        helper.read_at = t
-        local a = helper.addr
-        if a ~= nil then
-            if not helper_read(a) then
-                helper.addr = nil
-            end
-        elseif t - helper.scan_at >= 2 then
-            helper.scan_at = t
-            for _, cand in ipairs(HELPER_ADDRS) do
-                if helper_read(cand) then
-                    helper.addr = cand
-                    if not helper.said then
-                        helper.said = true
-                        vise.log("leonida: controller helper found: reading the DualSense buttons directly")
-                    end
-                    break
-                end
-            end
-        end
-    end
-    return helper.addr ~= nil and helper.seq > 0 and t - helper.seen < 0.5
-end
+-- Controller reads with the helper as a fallback (leonida/pad.luau): when VISE sees no controller and the
+-- helper plugin publishes the DualSense, the menu reads the real buttons, so every game control (the phone
+-- too) can be switched off while the menu is open.
+local PADM = require("leonida/pad")
+local helper_live = PADM.helper_live
 
 local function pad_down(b: string): boolean
-    local ok, d = pcall(vise.input.pad_is_down, b)
-    if ok and d == true then
+    if PADM.is_down(b) then
         return true
     end
-    if pad_connected() then
+    if pad_connected() or helper_live() then
         return false
-    end
-    if helper_live() then
-        local bit = HELPER_BIT[b]
-        return bit ~= nil and bit32.band(helper.buttons, bit) ~= 0
     end
     local list = GAME_PAD[b]
     if list == nil then

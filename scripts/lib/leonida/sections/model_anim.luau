@@ -22,6 +22,7 @@
 -- required on first open of their page and built in chunks inside a job.
 
 -- Helpers moved off the main chunk (Luau allows at most 200 locals per function).
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local H = {}
 local D = require("leonida/sections/model_anim_data")
 
@@ -2599,14 +2600,14 @@ function H.animal_tick(_dt: number)
             L.log("animal attack end")
         end
     end
-    local okd, down = pcall(vise.input.pad_is_down, "RT")
+    local okd, down = pcall(PADX.is_down, "RT")
     local rt = okd and down == true
     local edge = rt and not animal.rt_prev
     animal.rt_prev = rt
     if not edge or L.is_open() then
         return
     end
-    local okr, r3 = pcall(vise.input.pad_is_down, "RS")
+    local okr, r3 = pcall(PADX.is_down, "RS")
     if okr and r3 == true then
         return -- R3 combos are hotkeys
     end

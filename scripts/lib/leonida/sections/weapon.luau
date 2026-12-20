@@ -33,6 +33,7 @@
 --   The weapon list (names, hashes, classes, the 0x20 "hidden" flag) is the PS5 menu's own table
 --   (menu-image.elf, 111 rows of 28 bytes at vaddr 0x88a80); hashes are the game's weaponspec keys.
 
+local PADX = require("leonida/pad") -- controller reads with the helper fallback
 local Modes = require("leonida/sections/weapon_modes")
 
 local S = {}
@@ -433,7 +434,7 @@ local function dist3(ax: number, ay: number, az: number, bx: number, by: number,
 end
 
 local function input_down(pad_button: string, vk: number): boolean
-    local ok, d = pcall(vise.input.pad_is_down, pad_button)
+    local ok, d = pcall(PADX.is_down, pad_button)
     if ok and d == true then
         return true
     end
@@ -1711,7 +1712,7 @@ local function no_recoil_tick(firing: boolean)
     if not okr or type(rx) ~= "number" then
         return
     end
-    local oka, stick = pcall(vise.input.pad_axis, "RY")
+    local oka, stick = pcall(PADX.axis, "RY")
     local stick_idle = not oka or type(stick) ~= "number" or math.abs(stick) < 0.15
     if recoil.pitch == nil or rx < (recoil.pitch :: number) or not stick_idle then
         recoil.pitch = rx
