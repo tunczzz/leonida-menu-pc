@@ -516,6 +516,14 @@ local function verify_later(v: string, slot: number, item: number, what: string)
             return
         end
         local now = slot_item(v, slot)
+        if slot == 0x45080836 then
+            -- a factory paint becomes the car's three paint items and leaves its own slot empty: ask whether
+            -- the car has it instead of reading the slot
+            local oki, inst = pcall(vise.native.call, "VEHICLE::_IS_MOD_INSTALLED_ON_VEHICLE", "h,u32->b", v, item)
+            if oki and inst == true then
+                return
+            end
+        end
         if now ~= nil and now ~= item then
             L.menu_notice("Nothing for this vehicle", 2)
             L.log_once("vc_refused_" .. hex(item), string.format("vehicle_custom: %s: item %s not kept in slot %s (has %s)", what, hex(item), hex(slot), hex(now)))
@@ -528,35 +536,37 @@ type Kit = { slots: { [number]: { number } }, set: { [number]: boolean }, count:
 local kits: { [string]: Kit } = {}
 local kits_order: { string } = {}
 
+local kit_slots_of: any = nil -- vehicle_shared's V.kit_slots, set where V is loaded
+local kit_pending = false -- the last kit_of found the parts still being sorted (first seconds after a start)
+
+-- The row a parts page shows when it has nothing to list.
+local function nothing_label(): string
+    return if kit_pending then "Sorting parts: open this page again in a moment" else "Nothing for this vehicle"
+end
+
 local function kit_of(v: string, fresh: boolean?): Kit?
     if not fresh and kits[v] ~= nil then
         return kits[v]
     end
-    local out = buffer.create(16)
-    local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_KIT_ITEMS", "h,buf->b", v, out)
-    if not ok then
-        return nil
-    end
-    local items = read_u32_array(out_ptr(out))
-    if items == nil then
-        return nil
-    end
-    local kit: Kit = { slots = {}, set = {}, count = 0 }
-    for i, item in ipairs(items) do
-        if i > 2048 then
-            break
+    -- the car's parts by slot (vehicle_shared "kit source": the game's own kit list is not usable on 1.0.2.1)
+    local slots: any = nil
+    kit_pending = false
+    if kit_slots_of ~= nil then
+        local ok, res, why = pcall(kit_slots_of, v)
+        if ok then
+            slots = res
+            kit_pending = res == nil and why == "pending"
         end
-        kit.set[item] = true
-        local s = item_slot(item)
-        if s ~= nil then
-            local list = kit.slots[s]
-            if list == nil then
-                list = {}
-                kit.slots[s] = list
-            end
-            table.insert(list, item)
-            kit.count += 1
+    end
+    if slots == nil then
+        return nil -- not ready yet (parts still being sorted) or no car: nothing is cached
+    end
+    local kit: Kit = { slots = slots, set = {}, count = 0 }
+    for _, list in pairs(slots) do
+        for _, item in ipairs(list) do
+            kit.set[item] = true
         end
+        kit.count += #list
     end
     if table.find(kits_order, v) == nil then
         table.insert(kits_order, v)
@@ -791,6 +801,8 @@ local function use_shared()
     end
     V = mod
     pcall(mod.bind, L)
+    kit_slots_of = mod.kit_slots
+    pcall(mod.warm_parts) -- sorts the part catalogue in the background
     originals = mod.originals
     remember = mod.remember
     set_slot = mod.set_slot
@@ -1078,24 +1090,109 @@ local function slot_list_row(p: any, v: string, info: SlotInfo, all_items: { num
             start = k + 1
         end
     end
+    -- The list holds every catalogue part of the slot, and a car only takes the parts made for it. Stepping
+    -- to a part the car refuses goes on to the next ones in the same direction (a job: one try a tick, at
+    -- most 45 a press, since fitting a part loads its model) until one is taken.
+    local busy = false
+    local last = start
+
+    local function installed(veh: string, it: number): boolean
+        local ok, r = pcall(vise.native.call, "VEHICLE::_IS_MOD_INSTALLED_ON_VEHICLE", "h,u32->b", veh, it)
+        return ok and r == true
+    end
+
+    local function search(veh: string, idx: number, row: any)
+        local dir = if idx >= last then 1 else -1
+        local n = #items
+        local k = idx - 1
+        local was = slot_item(veh, info.hash)
+        remember(veh, info.hash, was)
+        local found: number? = nil
+        local tried = 0
+        while k >= 1 and k <= n and tried < 45 do
+            local it = items[k]
+            if it == was then
+                found = k
+                break
+            end
+            if tried == 0 and was ~= nil and was ~= 0 then
+                remove_item(veh, was)
+            end
+            add_item(veh, it)
+            tried += 1
+            -- the game applies a part a moment after the call: ask on the next tick, or a part that was
+            -- taken counts as refused and the next one lands on top of it (live 2026-12-20)
+            L.wait(0)
+            if not L.exists(veh) then
+                return
+            end
+            if installed(veh, it) then
+                found = k
+                break
+            end
+            k += dir
+        end
+        if found ~= nil then
+            last = found + 1
+            if row ~= nil then
+                row.value = last
+            end
+            verify_later(veh, info.hash, items[found], info.name)
+            return
+        end
+        -- none taken: the car gets back what it had
+        if tried > 0 and was ~= nil and was ~= 0 then
+            add_item(veh, was)
+        end
+        if k < 1 or k > n then
+            if row ~= nil then
+                row.value = last
+            end
+            L.menu_notice("No more parts that fit in that direction", 2)
+        else
+            -- the search stops here for this press; the next press goes on from this position
+            last = k + 1
+            if row ~= nil then
+                row.value = last
+            end
+            L.menu_notice(string.format("None of these %d fits: press again to keep looking", tried), 2)
+        end
+    end
+
     p:list({
         label = info.name,
         id = hex(info.hash),
         items = names,
         default = start,
-        help = "Parts for this slot on the current car (Stock puts the car's own part back).",
-        on_change = function(idx: number)
+        help = "Parts for this slot. A part this car cannot take is skipped: left / right go on to the next one that fits (Stock puts the car's own part back).",
+        on_change = function(idx: number, _item: any, row: any)
             local veh = L.vehicle()
             if veh == nil or veh ~= v then
                 L.menu_notice("Sit in a vehicle first", 2)
                 return
             end
+            if busy then
+                if row ~= nil then
+                    row.value = last
+                end
+                L.menu_notice("Looking for a part that fits...", 1)
+                return
+            end
             if idx == 1 then
                 restore_slot(veh, info.hash)
-            else
-                local it = items[idx - 1]
-                set_slot(veh, info.hash, it)
-                verify_later(veh, info.hash, it, info.name)
+                last = 1
+                return
+            end
+            busy = true
+            local started = L.run("vc_fit_" .. hex(info.hash), function()
+                local ok, err = pcall(search, veh, idx, row)
+                busy = false
+                if not ok then
+                    L.log("vehicle_custom: part search failed: " .. L.err_text(err))
+                end
+            end)
+            if not started then
+                busy = false
             end
         end,
     })
@@ -1297,7 +1394,7 @@ local function build_paint_shop()
             local kit = kit_of(v, v ~= custom.veh)
             custom.veh = v
             if kit == nil then
-                p:info({ label = "Nothing for this vehicle" })
+                p:info({ label = nothing_label() })
                 return
             end
             local is_paint = (slots[1] == SLOT.respray)
@@ -1324,7 +1421,7 @@ local function build_paint_shop()
                 end
             end
             if #list == 0 then
-                p:info({ label = "Nothing for this vehicle" })
+                p:info({ label = nothing_label() })
                 return
             end
             if is_paint then
@@ -1529,7 +1626,7 @@ local function build_customize_list()
                 n += 7
             end
             if n == 0 then
-                p:info({ label = "Nothing for this vehicle" })
+                p:info({ label = nothing_label() })
             end
         end,
     })

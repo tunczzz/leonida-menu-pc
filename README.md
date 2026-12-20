@@ -84,6 +84,15 @@ The open combo can be changed in Settings > Open menu. Settings also has "Circle
   the phone, the HUD reveal on D-pad Down, the camera menu on a held D-pad Down and the phone-app
   shortcut on a held D-pad Up are all blocked.
 - "Remove tracker (no police)" is on by default and causes a short stutter when you get into a car.
+- Vehicle parts come from the menu's own catalogue (about 10,800 named parts) plus the parts on your
+  car and on the cars around you, because the game does not hand scripts a usable list. Paints, rims and
+  engine parts have no catalogue name, so those lists grow as you drive past more cars (they are kept
+  between sessions). In Customize, a part your car cannot take is skipped: left / right go on to the next
+  one that fits, which can take a second or two.
+- Add / remove money changes the balance at once, but the game's own money display can lag until its
+  next update or a save load.
+- "Teleport to objective" goes to the nearest mission marker on the map, not the mission's live
+  objective, which cannot be read on PC yet. Use "Teleport to waypoint" for an exact spot.
 - The menu's own settings are stored in `bin\scripts\.data\leonida_menu.json`. Delete that file to reset
   them.
 

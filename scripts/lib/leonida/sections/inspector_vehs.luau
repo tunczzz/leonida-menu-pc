@@ -214,24 +214,26 @@ local function kit_step(v: string, budget: number): (Kit?, boolean)
     if done ~= nil then
         return done, false
     end
+    -- the car's parts by slot come from vehicle_shared's "kit source" (the game's own kit list holds no mod
+    -- items on 1.0.2.1); nil while the parts are still being sorted there
+    local okm, shared = pcall(require, "leonida/sections/vehicle_shared")
+    if okm and type(shared) == "table" and type(shared.kit_slots) == "function" then
+        pcall(shared.bind, L)
+        local oks, slots, why = pcall(shared.kit_slots, v)
+        if oks and type(slots) == "table" then
+            local kit: Kit = { slots = slots }
+            table.insert(kits_order, v)
+            if #kits_order > 8 then
+                kits[table.remove(kits_order, 1) :: string] = nil
+            end
+            kits[v] = kit
+            return kit, false
+        end
+        return nil, oks and why == "pending"
+    end
     local b = kit_builds[v]
     if b == nil then
-        local out = buffer.create(16)
-        local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_KIT_ITEMS", "h,buf->b", v, out)
-        if not ok then
-            return nil, false
-        end
-        local items = read_u32_array(out_ptr(out))
-        if items == nil then
-            return nil, false
-        end
-        if kit_builds_n >= 16 then
-            table.clear(kit_builds)
-            kit_builds_n = 0
-        end
-        b = { items = items, i = 0, n = math.min(#items, 2048), kit = { slots = {} } }
-        kit_builds[v] = b
-        kit_builds_n += 1
+        return nil, false
     end
     local stop = math.min(b.n, b.i + math.max(1, budget))
     for i = b.i + 1, stop do

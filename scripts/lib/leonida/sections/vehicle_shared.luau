@@ -621,7 +621,7 @@ function V.item_installed(v: string, item: number): boolean
 end
 
 -- item -> slot is game data that never changes, so every item is asked once (0 = the item has no slot).
--- Bounded: the cache starts over past 8000 items (a kit has at most 4096).
+-- Bounded: the cache starts over past 40000 items (the part catalogue has about 10,800).
 local item_slot_cache: { [number]: number } = {}
 local item_slot_count = 0
 
@@ -635,7 +635,7 @@ function V.item_slot(item: number): number?
         return nil
     end
     local s = if type(r) == "number" and r ~= 0 and r ~= 0xFFFFFFFF then r else 0
-    if item_slot_count >= 8000 then
+    if item_slot_count >= 40000 then
         item_slot_cache = {}
         item_slot_count = 0
     end
@@ -644,10 +644,236 @@ function V.item_slot(item: number): number?
     return if s ~= 0 then s else nil
 end
 
+local KIT_LOOKUPS = 400 -- native lookups a tick while parts are sorted into slots
+local remember_off = false -- true inside V.with_memory_off (nothing may wait there)
+
+----------------------------------------------------------------------------- kit source
+-- Which parts can a car take? VEHICLE::_GET_MOD_KIT_ITEMS answers with kit entries that are not mod items
+-- on 1.0.2.1 (live 2026-12-20: 42-44 entries a car, every one without a slot), so every list built from it
+-- was empty ("Nothing for this vehicle"). The parts now come from three places, sorted into slots with
+-- VEHICLE::_GET_VEHICLE_MOD_ITEM_SLOT, and a car's kit is the parts of the slots that car has
+-- (VEHICLE::_GET_MOD_SLOTS_FOR_VEHICLE):
+--   1. the part catalogue the menu ships (data/plates_parts.luau, about 10,800 named parts);
+--   2. the parts fitted on the car itself and on the cars around it (VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE):
+--      paints, rims, engine parts ... have no catalogue name, so they are learned from real cars;
+--   3. the parts learned in earlier sessions (kept under "vehParts", at most PARTS_KEPT).
+-- A part of the right slot that a certain car refuses simply does not fit ("Nothing for this vehicle").
+local PARTS = {
+    idx = nil :: string?, -- the catalogue's record string (10 characters a part)
+    tried = false,
+    n = 0,
+    i = 0,
+    done = false,
+    by_slot = {} :: { [number]: { number } },
+    has = {} :: { [number]: boolean }, -- sorted into by_slot
+    queued = {} :: { [number]: boolean },
+    queue = {} :: { number }, -- learned parts waiting for their slot lookup
+    qi = 1,
+    in_cat = {} :: { [number]: boolean },
+    kept = {} :: { number }, -- learned parts that are not in the catalogue (saved)
+    kept_set = {} :: { [number]: boolean },
+    loaded = false,
+    dirty = false,
+}
+local PARTS_KEPT = 4000
+local PARTS_B64: { [number]: number } = {}
+do
+    local abc = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/"
+    for i = 1, #abc do
+        PARTS_B64[string.byte(abc, i)] = i - 1
+    end
+end
+
+local function parts_hash(idx: string, at: number): number
+    local a, b, c, d, e, f = string.byte(idx, at, at + 5)
+    local t = PARTS_B64
+    return ((((t[a or 48] * 64 + t[b or 48]) * 64 + t[c or 48]) * 64 + t[d or 48]) * 64 + t[e or 48]) * 64 + t[f or 48]
+end
+
+-- Sorts one part into its slot. True when that cost a native call (the slot was not known yet).
+local function parts_add(item: number): boolean
+    if PARTS.has[item] then
+        return false
+    end
+    local fresh = item_slot_cache[item] == nil
+    local s = V.item_slot(item)
+    if s ~= nil then
+        PARTS.has[item] = true
+        local list = PARTS.by_slot[s]
+        if list == nil then
+            list = {}
+            PARTS.by_slot[s] = list
+        end
+        table.insert(list, item)
+    end
+    return fresh
+end
+
+-- Goes on with sorting the learned parts and the catalogue: at most `budget` native calls and 1500 parts a
+-- call, so one tick never pays for all of it. True once everything is sorted.
+local function parts_step(budget: number): boolean
+    if not PARTS.loaded then
+        PARTS.loaded = true
+        local saved = L.store_get("vehParts")
+        if type(saved) == "table" then
+            for _, it in ipairs(saved) do
+                if type(it) == "number" and not PARTS.kept_set[it] and #PARTS.kept < PARTS_KEPT then
+                    PARTS.kept_set[it] = true
+                    table.insert(PARTS.kept, it)
+                    if not PARTS.queued[it] then
+                        PARTS.queued[it] = true
+                        table.insert(PARTS.queue, it)
+                    end
+                end
+            end
+        end
+    end
+    local steps = 0
+    while PARTS.qi <= #PARTS.queue and budget > 0 and steps < 1500 do
+        if parts_add(PARTS.queue[PARTS.qi]) then
+            budget -= 1
+        end
+        PARTS.qi += 1
+        steps += 1
+    end
+    if PARTS.qi <= #PARTS.queue then
+        return false
+    end
+    if not PARTS.done then
+        if PARTS.idx == nil then
+            if PARTS.tried then
+                PARTS.done = true
+                return true
+            end
+            PARTS.tried = true
+            local ok, d = pcall(require, "leonida/sections/data/plates_parts")
+            if ok and type(d) == "table" and type(d.idx) == "string" then
+                PARTS.idx = d.idx
+                PARTS.n = #d.idx // 10
+            else
+                L.log("vehicle: part catalogue not loaded (data/plates_parts.luau): " .. L.err_text(d))
+                PARTS.done = true
+                return true
+            end
+        end
+        local idx = PARTS.idx :: string
+        while PARTS.i < PARTS.n and budget > 0 and steps < 1500 do
+            local item = parts_hash(idx, PARTS.i * 10 + 1)
+            PARTS.in_cat[item] = true
+            if parts_add(item) then
+                budget -= 1
+            end
+            PARTS.i += 1
+            steps += 1
+        end
+        if PARTS.i >= PARTS.n then
+            PARTS.done = true
+            L.log(string.format("vehicle: part catalogue sorted (%d parts)", PARTS.n))
+        end
+    end
+    return PARTS.done and PARTS.qi > #PARTS.queue
+end
+
+-- The parts fitted on a car go to the learned parts (those the catalogue does not have are kept for later
+-- sessions once the catalogue is sorted).
+function V.learn_parts(v: string)
+    local out = buffer.create(16)
+    local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE", "h,buf->", v, out)
+    if not ok then
+        return
+    end
+    local items = V.read_array(V.out_ptr(out), false, 512)
+    if items == nil then
+        return
+    end
+    for _, it in ipairs(items) do
+        if it ~= 0 and not PARTS.has[it] and not PARTS.queued[it] then
+            PARTS.queued[it] = true
+            table.insert(PARTS.queue, it)
+        end
+        if PARTS.done and it ~= 0 and not PARTS.in_cat[it] and not PARTS.kept_set[it] and #PARTS.kept < PARTS_KEPT then
+            PARTS.kept_set[it] = true
+            table.insert(PARTS.kept, it)
+            PARTS.dirty = true
+        end
+    end
+end
+
+-- The slots a car has (nil when the game does not say).
+local function vehicle_slots(v: string): { number }?
+    local out = buffer.create(16)
+    local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_SLOTS_FOR_VEHICLE", "h,buf->", v, out)
+    if not ok then
+        return nil
+    end
+    local list = V.read_array(V.out_ptr(out), false, 4096)
+    if list == nil or #list == 0 then
+        return nil
+    end
+    return list
+end
+
+-- The parts a car can take, by slot (fresh tables: the caller may keep and sort them). nil, "pending" while
+-- the parts are still being sorted on the main tick (a job waits instead); nil, "failed" without a car.
+function V.kit_slots(v: string): ({ [number]: { number } }?, string?)
+    if not L.exists(v) then
+        return nil, "failed"
+    end
+    local job = L.can_wait() and not remember_off
+    V.learn_parts(v)
+    if job then
+        local n = 0
+        for _, other in ipairs(V.nearby_vehicles(true)) do
+            if other ~= v then
+                V.learn_parts(other)
+                n += 1
+                if n >= 12 then
+                    break
+                end
+            end
+        end
+    end
+    while not parts_step(KIT_LOOKUPS) do
+        if not job then
+            return nil, "pending"
+        end
+        L.wait(0)
+    end
+    if PARTS.dirty then
+        PARTS.dirty = false
+        L.store_set("vehParts", PARTS.kept)
+    end
+    local slots: { [number]: { number } } = {}
+    local vs = vehicle_slots(v)
+    if vs ~= nil then
+        for _, s in ipairs(vs) do
+            local list = PARTS.by_slot[s]
+            if list ~= nil and slots[s] == nil then
+                slots[s] = table.clone(list)
+            end
+        end
+    else
+        for s, list in pairs(PARTS.by_slot) do
+            slots[s] = table.clone(list)
+        end
+    end
+    return slots, nil
+end
+
+-- Sorts the catalogue in the background a few seconds after the menu starts (100 lookups a tick), so the
+-- first Paint / Customize page does not have to wait for it.
+function V.warm_parts()
+    L.run("veh_parts", function()
+        L.wait(6000)
+        while not parts_step(100) do
+            L.wait(0)
+        end
+    end)
+end
+
 -- The item a slot had before the menu first changed it, per vehicle (last 8 vehicles).
 V.originals = {} :: { [string]: { [number]: number } }
 local originals_order: { string } = {}
-local remember_off = false
 
 function V.remember(v: string, slot: number, cur: number?)
     if remember_off then
@@ -678,7 +904,25 @@ end
 
 -- Puts `item` in `slot` the way the mod shop does: what is there off first, then the new one on
 -- (Kerosene vehcustom.cpp put()). item 0 empties the slot. Returns the item that was there.
+V.FACTORY_PAINT = 0x45080836 -- slot "Factory Paint": the game shop's named colours
+
 function V.set_slot(v: string, slot: number, item: number, keep_original: boolean?): number?
+    if slot == V.FACTORY_PAINT and item ~= 0 then
+        -- A factory paint is a set: the game turns it into the car's three paint items and the slot itself
+        -- stays empty, and it only takes when the paints the car has are off first (live 2026-12-20).
+        for _, ps in ipairs({ SLOT.paint1, SLOT.paint2, SLOT.paint3 }) do
+            local was = V.slot_item(v, ps)
+            if keep_original ~= false then
+                V.remember(v, ps, was)
+            end
+            if was ~= nil and was ~= 0 then
+                V.remove_item(v, was)
+            end
+        end
+        V.add_item(v, item)
+        L.log(string.format("vehicle: factory paint %08X fitted (paints taken off first)", item))
+        return 0
+    end
     local cur = V.slot_item(v, slot)
     if keep_original ~= false then
         V.remember(v, slot, cur)
@@ -715,79 +959,22 @@ export type Kit = { slots: { [number]: { number } }, order: { number }, count: n
 local kits: { [string]: Kit } = {}
 local kits_order: { string } = {}
 
--- A kit lists up to 4096 items and each new item costs one _GET_VEHICLE_MOD_ITEM_SLOT. In a job the read waits
--- a tick every KIT_LOOKUPS new items; on the main tick (toggles, sliders) it does at most KIT_LOOKUPS new
--- lookups per tick, keeps its place (kit_partial) and answers nil, "pending" until the kit is complete, so one
--- big kit never costs one frame thousands of native calls (VISE perf hitch, 120,000-step budget).
-local KIT_LOOKUPS = 400
-local kit_partial: any = nil -- { v, items, i, kit }: the kit being read over several ticks
-local lookup_t = -1
-local lookup_left = 0
-
+-- Built from V.kit_slots (see "kit source"): nil, "pending" while the parts are still being sorted into
+-- slots on the main tick (Max performance and All parts try again on the next tick); a job waits instead.
 function V.kit_of(v: string, fresh: boolean?): (Kit?, string?)
     if not fresh and kits[v] ~= nil then
         return kits[v], nil
     end
-    local p = kit_partial
-    if fresh or p == nil or p.v ~= v then
-        local out = buffer.create(16)
-        local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_KIT_ITEMS", "h,buf->b", v, out)
-        if not ok then
-            return nil, "failed"
-        end
-        -- the array is freed at the next wait: read_array copies it now (at most 4096 items)
-        local items = V.read_array(V.out_ptr(out), false)
-        if items == nil then
-            return nil, "failed"
-        end
-        p = { v = v, items = items, i = 1, kit = { slots = {}, order = {}, count = 0 } }
-        kit_partial = p
+    local slots, why = V.kit_slots(v)
+    if slots == nil then
+        return nil, why
     end
-    -- inside with_memory_off (a global flag while it runs) nothing may wait: read in one go there; callers
-    -- read the kit before (Max out nearby, Spawn customized), so that is a cache hit
-    local job = L.can_wait()
-    local items, kit = p.items, p.kit
-    local n = #items
-    local new_lookups = 0
-    while p.i <= n do
-        local item = items[p.i]
-        if item_slot_cache[item] == nil and not remember_off then
-            if job then
-                new_lookups += 1
-                if new_lookups > KIT_LOOKUPS then
-                    L.wait(0)
-                    new_lookups = 1
-                end
-            else
-                local t = L.time()
-                if t ~= lookup_t then
-                    lookup_t, lookup_left = t, KIT_LOOKUPS
-                end
-                if lookup_left <= 0 then
-                    return nil, "pending"
-                end
-                lookup_left -= 1
-            end
-        end
-        -- p.i may have moved while a job waited (another caller went on with the same read)
-        if p.i <= n and items[p.i] == item then
-            local s = V.item_slot(item)
-            if s ~= nil then
-                local list = kit.slots[s]
-                if list == nil then
-                    list = {}
-                    kit.slots[s] = list
-                    table.insert(kit.order, s)
-                end
-                table.insert(list, item)
-                kit.count += 1
-            end
-            p.i += 1
-        end
+    local kit: Kit = { slots = slots, order = {}, count = 0 }
+    for s, list in pairs(slots) do
+        table.insert(kit.order, s)
+        kit.count += #list
     end
-    if kit_partial == p then
-        kit_partial = nil
-    end
+    table.sort(kit.order)
     if kits[v] == nil then
         table.insert(kits_order, v)
         if #kits_order > 6 then
@@ -800,9 +987,6 @@ end
 
 function V.forget_kit(v: string)
     kits[v] = nil
-    if kit_partial ~= nil and kit_partial.v == v then
-        kit_partial = nil
-    end
 end
 
 function V.slot_items(v: string, slot: number): { number }

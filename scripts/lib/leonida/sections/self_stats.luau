@@ -747,7 +747,7 @@ local function build_stats()
             label = label,
             items = CASH_ITEMS,
             default = 3,
-            help = "Press to apply the amount shown.",
+            help = "Press to apply the amount shown. The balance changes at once; the game's own money display can lag until its next update or a save load.",
             on_change = function(idx, _item, me)
                 -- one shared amount on PS5 (the four rows show the same variable)
                 for _, other in ipairs(rows.cash) do
@@ -777,6 +777,11 @@ local function build_stats()
                     if st["lock_" .. tag] ~= nil then
                         st["lock_" .. tag] = bal
                     end
+                    -- The money on the HUD, the map and the phone is the game's own copy of the totals: the
+                    -- balance above is already the real one (read back from the inventory), and this asks
+                    -- VISE to push the totals to that display too (it may still lag until the game's next own
+                    -- booking or a save load).
+                    pcall(vise.native.call, "VISE::_GET_BANK_BALANCE", "u32->i64", 1)
                     L.notify(string.format("%s: %s", what, C.commas(bal)))
                 end
             end,

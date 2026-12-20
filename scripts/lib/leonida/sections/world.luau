@@ -2593,7 +2593,7 @@ function PB.build_teleport(page: any)
     })
     page:action({
         label = "Teleport to objective",
-        help = "Teleports you to the current mission objective on the map.",
+        help = "PC: goes to the nearest mission marker on the map (the live objective blip cannot be read yet). Use Teleport to waypoint for an exact spot.",
         on_select = function(_row: any)
             local px, py = L.coords()
             if px == nil then
@@ -2631,7 +2631,9 @@ function PB.build_teleport(page: any)
                 return
             end
             if tp_or_notice(best.x, best.y, best.z, false, nil, true) then
-                L.notify(best.label)
+                -- the live objective blip cannot be told apart from other blips on PC yet: this is the
+                -- nearest mission marker of the map table, not the mission's current objective
+                L.notify("Nearest mission marker: " .. tostring(best.label) .. " (the live objective cannot be read on PC)")
             end
         end,
     })
