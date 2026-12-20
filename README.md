@@ -99,6 +99,10 @@ The open combo can be changed in Settings > Open menu. Settings also has "Circle
 - `leonida: ready` is there: F9 only works while the game window has focus, and the controller combo
   is R3 held, then D-pad Right. Opening it logs `leonida: combo: menu opened`.
 
+- `leonida: combo: menu opened` is logged but nothing shows: one user reported that VODKA's frame
+  generation made the menu invisible on their setup; turning frame generation off fixed it. (DLSS frame
+  generation 2x works on the setup this port is developed on.)
+
 If it still does not open, attach your `vise.log` to an issue.
 
 **Blur behind the menu.** Settings > Layout > Show > Blur blurs the game behind the menu (off by
