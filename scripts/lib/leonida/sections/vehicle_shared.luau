@@ -920,7 +920,6 @@ function V.set_slot(v: string, slot: number, item: number, keep_original: boolea
             end
         end
         V.add_item(v, item)
-        L.log(string.format("vehicle: factory paint %08X fitted (paints taken off first)", item))
         return 0
     end
     local cur = V.slot_item(v, slot)

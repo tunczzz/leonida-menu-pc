@@ -842,7 +842,8 @@ end
 tmpl_reset()
 
 local smoke = { veh = nil :: string?, fx = {} :: { number }, last_on = -10, check_t = 0, active = false }
-local rainbow = { veh = nil :: string?, t = 0, idx = 0 }
+local rainbow = { veh = nil :: string?, t = 0, idx = 0, steps = 0, fi = 0, mode = "" }
+local RAINBOW_SLOTS = { SLOT.paint1, SLOT.paint2, SLOT.paint3 }
 local rows: any = {}
 
 ----------------------------------------------------------------------------- tyre smoke FX
@@ -1305,10 +1306,14 @@ local function build_paint()
             local v = L.vehicle()
             if v ~= rainbow.veh then
                 if rainbow.veh ~= nil and L.exists(rainbow.veh) then
-                    restore_slot(rainbow.veh, SLOT.paint1)
+                    for _, ps in ipairs(RAINBOW_SLOTS) do
+                        restore_slot(rainbow.veh, ps)
+                    end
                 end
                 rainbow.veh = v
                 rainbow.idx = 0
+                rainbow.steps = 0
+                rainbow.mode = ""
             end
             if v == nil then
                 return
@@ -1319,11 +1324,113 @@ local function build_paint()
                 return
             end
             rainbow.t = 0
+            -- A repaint re-fits parts on the car, and while that happens five times a second the car does
+            -- not shift into reverse (reported 2026-12-20): no step while brake / reverse is held.
+            local okb, braking = pcall(vise.native.call, "PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, 0x6E1F639B)
+            if okb and braking == true then
+                return
+            end
+            rainbow.steps += 1
+            -- Whole-car colours: the game shop's named colours (slot Factory Paint) repaint the three paints
+            -- together, so the car is one colour scheme at every step (changing only the primary paint left
+            -- the roof and trim on older colours, reported 2026-12-20). A named colour has no readable
+            -- colour itself: it is learned from the primary paint it puts on the car, one step later. Until
+            -- every colour of the list is known the list is walked in its own order; after that (and in
+            -- later sessions: the colours are kept) the cycle goes round by hue, greys left out.
+            local shop = slot_items(v, 0x45080836)
+            if #shop > 0 then
+                local RB = rainbow :: any
+                if RB.hues == nil then
+                    RB.hues = {}
+                    RB.known = 0
+                    local saved = L.store_get("shopHues")
+                    if type(saved) == "table" and type(saved.items) == "table" and type(saved.hues) == "table" then
+                        for k, it in ipairs(saved.items) do
+                            local h = saved.hues[k]
+                            if type(it) == "number" and type(h) == "number" and RB.hues[it] == nil then
+                                RB.hues[it] = h
+                                RB.known += 1
+                            end
+                        end
+                    end
+                end
+                if RB.pending ~= nil then
+                    local p1 = slot_item(v, SLOT.paint1)
+                    if p1 ~= nil and p1 ~= 0 then
+                        local r, g, b = paint_rgb(p1)
+                        -- a colour the game gives no RGB for counts as a grey: it is known, and left out
+                        RB.hues[RB.pending] = if r ~= nil and g ~= nil and b ~= nil then hue_of(r, g, b) else -1
+                        RB.known += 1
+                        RB.dirty = (RB.dirty or 0) + 1
+                    end
+                    RB.pending = nil
+                end
+                -- the next colour of this car's list that is not known yet
+                local unknown: number? = nil
+                for k = 1, #shop do
+                    local at = (rainbow.fi + k - 1) % #shop + 1
+                    if RB.hues[shop[at]] == nil then
+                        unknown = at
+                        break
+                    end
+                end
+                if unknown ~= nil then
+                    if rainbow.mode ~= "shop" then
+                        rainbow.mode = "shop"
+                        RB.order = nil
+                        L.log(string.format("rainbow: learning the shop colours (%d of %d known)", RB.known, #shop))
+                    end
+                    rainbow.fi = unknown
+                    RB.pending = shop[unknown]
+                    set_slot(v, 0x45080836, shop[unknown])
+                    if (RB.dirty or 0) >= 40 then
+                        RB.dirty = 0
+                        local items, hues = {}, {}
+                        for it, h in pairs(RB.hues) do
+                            table.insert(items, it)
+                            table.insert(hues, h)
+                        end
+                        L.store_set("shopHues", { items = items, hues = hues })
+                    end
+                    return
+                end
+                if RB.order == nil then
+                    local order = {}
+                    for _, it in ipairs(shop) do
+                        local h = RB.hues[it]
+                        if h ~= nil and h >= 0 then
+                            table.insert(order, it)
+                        end
+                    end
+                    table.sort(order, function(a: number, c: number)
+                        return RB.hues[a] < RB.hues[c]
+                    end)
+                    RB.order = order
+                    if (RB.dirty or 0) > 0 then
+                        RB.dirty = 0
+                        local items, hues = {}, {}
+                        for it, h in pairs(RB.hues) do
+                            table.insert(items, it)
+                            table.insert(hues, h)
+                        end
+                        L.store_set("shopHues", { items = items, hues = hues })
+                    end
+                    rainbow.mode = "hue"
+                    rainbow.idx = 0
+                    L.log(string.format("rainbow: cycling %d shop colours by hue", #order))
+                end
+                local order: { number } = RB.order
+                if #order > 0 then
+                    rainbow.idx = rainbow.idx % #order + 1
+                    set_slot(v, 0x45080836, order[rainbow.idx])
+                    return
+                end
+            end
+            -- a car without shop colours: its own primary paints, by hue
             local pal = palette(v, SLOT.paint1)
             if #pal == 0 then
                 return
             end
-            -- colours only: the hue sort puts greys first (h < 0); skip them unless that is all there is
             local first = 1
             while first <= #pal and pal[first].h < 0 do
                 first += 1
@@ -1340,7 +1447,9 @@ local function build_paint()
             if v ~= nil and L.exists(v) then
                 local o = originals[v]
                 L.log("rainbow off: restore body colour " .. hex(o and o[SLOT.paint1] or 0))
-                restore_slot(v, SLOT.paint1)
+                for _, ps in ipairs(RAINBOW_SLOTS) do
+                    restore_slot(v, ps)
+                end
             end
             rainbow.veh = nil
         end,
