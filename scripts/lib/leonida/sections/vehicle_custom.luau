@@ -1334,21 +1334,32 @@ local function build_paint()
             -- Whole-car colours: the game shop's named colours (slot Factory Paint) repaint the three paints
             -- together, so the car is one colour scheme at every step (changing only the primary paint left
             -- the roof and trim on older colours, reported 2026-12-20). A named colour has no readable
-            -- colour itself: it is learned from the primary paint it puts on the car, one step later. Until
-            -- every colour of the list is known the list is walked in its own order; after that (and in
-            -- later sessions: the colours are kept) the cycle goes round by hue, greys left out.
+            -- colour itself: it is learned from the primary paint it puts on the car, one step later, and
+            -- kept for later sessions. Until every colour of the list is known the list is walked in its own
+            -- order. After that the cycle is a smooth rainbow: for 48 evenly spaced hues the brightest,
+            -- most saturated shop colour nearest that hue, so each step moves a little round the colour wheel
+            -- at the same brightness (walking every colour by hue jumped between dark, pale and bright
+            -- shades and looked stiff, reported 2026-12-20).
             local shop = slot_items(v, 0x45080836)
             if #shop > 0 then
                 local RB = rainbow :: any
-                if RB.hues == nil then
-                    RB.hues = {}
+                local function save_rgb()
+                    local items, rgb = {}, {}
+                    for it, c in pairs(RB.rgb) do
+                        table.insert(items, it)
+                        table.insert(rgb, c)
+                    end
+                    L.store_set("shopRgb", { items = items, rgb = rgb })
+                end
+                if RB.rgb == nil then
+                    RB.rgb = {}
                     RB.known = 0
-                    local saved = L.store_get("shopHues")
-                    if type(saved) == "table" and type(saved.items) == "table" and type(saved.hues) == "table" then
+                    local saved = L.store_get("shopRgb")
+                    if type(saved) == "table" and type(saved.items) == "table" and type(saved.rgb) == "table" then
                         for k, it in ipairs(saved.items) do
-                            local h = saved.hues[k]
-                            if type(it) == "number" and type(h) == "number" and RB.hues[it] == nil then
-                                RB.hues[it] = h
+                            local c = saved.rgb[k]
+                            if type(it) == "number" and type(c) == "number" and RB.rgb[it] == nil then
+                                RB.rgb[it] = c
                                 RB.known += 1
                             end
                         end
@@ -1358,8 +1369,8 @@ local function build_paint()
                     local p1 = slot_item(v, SLOT.paint1)
                     if p1 ~= nil and p1 ~= 0 then
                         local r, g, b = paint_rgb(p1)
-                        -- a colour the game gives no RGB for counts as a grey: it is known, and left out
-                        RB.hues[RB.pending] = if r ~= nil and g ~= nil and b ~= nil then hue_of(r, g, b) else -1
+                        -- -1: the game gives no RGB for it (known, and left out)
+                        RB.rgb[RB.pending] = if r ~= nil and g ~= nil and b ~= nil then r * 65536 + g * 256 + b else -1
                         RB.known += 1
                         RB.dirty = (RB.dirty or 0) + 1
                     end
@@ -1369,7 +1380,7 @@ local function build_paint()
                 local unknown: number? = nil
                 for k = 1, #shop do
                     local at = (rainbow.fi + k - 1) % #shop + 1
-                    if RB.hues[shop[at]] == nil then
+                    if RB.rgb[shop[at]] == nil then
                         unknown = at
                         break
                     end
@@ -1385,39 +1396,50 @@ local function build_paint()
                     set_slot(v, 0x45080836, shop[unknown])
                     if (RB.dirty or 0) >= 40 then
                         RB.dirty = 0
-                        local items, hues = {}, {}
-                        for it, h in pairs(RB.hues) do
-                            table.insert(items, it)
-                            table.insert(hues, h)
-                        end
-                        L.store_set("shopHues", { items = items, hues = hues })
+                        save_rgb()
                     end
                     return
                 end
                 if RB.order == nil then
-                    local order = {}
-                    for _, it in ipairs(shop) do
-                        local h = RB.hues[it]
-                        if h ~= nil and h >= 0 then
-                            table.insert(order, it)
-                        end
-                    end
-                    table.sort(order, function(a: number, c: number)
-                        return RB.hues[a] < RB.hues[c]
-                    end)
-                    RB.order = order
                     if (RB.dirty or 0) > 0 then
                         RB.dirty = 0
-                        local items, hues = {}, {}
-                        for it, h in pairs(RB.hues) do
-                            table.insert(items, it)
-                            table.insert(hues, h)
-                        end
-                        L.store_set("shopHues", { items = items, hues = hues })
+                        save_rgb()
                     end
+                    -- hue, saturation, value of every vivid colour of this car's list
+                    local cand = {}
+                    for _, it in ipairs(shop) do
+                        local c = RB.rgb[it]
+                        if type(c) == "number" and c >= 0 then
+                            local r, g, b = c // 65536, (c // 256) % 256, c % 256
+                            local mx, mn = math.max(r, g, b), math.min(r, g, b)
+                            local sat = if mx > 0 then (mx - mn) / mx else 0
+                            local val = mx / 255
+                            if sat >= 0.35 and val >= 0.3 then
+                                table.insert(cand, { it = it, h = hue_of(r, g, b), s = sat, v = val })
+                            end
+                        end
+                    end
+                    local order = {}
+                    local STEPS = 48
+                    for k = 0, STEPS - 1 do
+                        local want = k / STEPS
+                        local best, best_score = nil, math.huge
+                        for _, c in ipairs(cand) do
+                            local dh = math.abs(c.h - want)
+                            dh = math.min(dh, 1 - dh)
+                            local score = dh * 12 + (1 - c.s) + (1 - c.v)
+                            if score < best_score then
+                                best, best_score = c, score
+                            end
+                        end
+                        if best ~= nil and order[#order] ~= best.it and order[1] ~= best.it then
+                            table.insert(order, best.it)
+                        end
+                    end
+                    RB.order = order
                     rainbow.mode = "hue"
                     rainbow.idx = 0
-                    L.log(string.format("rainbow: cycling %d shop colours by hue", #order))
+                    L.log(string.format("rainbow: smooth cycle of %d shop colours (%d vivid of %d)", #order, #cand, #shop))
                 end
                 local order: { number } = RB.order
                 if #order > 0 then

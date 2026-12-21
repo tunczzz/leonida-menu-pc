@@ -86,6 +86,9 @@ The open combo can be changed in Settings > Open menu. Settings also has "Circle
   the phone, the HUD reveal on D-pad Down, the camera menu on a held D-pad Down and the phone-app
   shortcut on a held D-pad Up are all blocked.
 - "Remove tracker (no police)" is on by default and causes a short stutter when you get into a car.
+- Consumables (food, drinks, other items in Self Menu > Consumables Menu): the game accepts the request
+  but does not add the item to the inventory, so the menu says it is not possible on PC yet (Ammo Pack
+  and Body Armor work). No documented game call adds an item.
 - Vehicle parts come from the menu's own catalogue (about 10,800 named parts) plus the parts on your
   car and on the cars around you, because the game does not hand scripts a usable list. Paints, rims and
   engine parts have no catalogue name, so those lists grow as you drive past more cars (they are kept

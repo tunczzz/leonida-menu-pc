@@ -33,7 +33,15 @@ local EXPLODE_ITEMS = {
     "Phosphorus", "Flare", "Rocket trail", "Foam", "Powder", "Water spray", "Spray paint", "Hydrant (side)",
     "Underwater torpedo",
 }
-local EXP_FLAME_BURST = 18 -- EXP_TAG_DIR_FLAME_EXPLODE (Ghost rider trail)
+-- Flames you can see: a looped `core` effect the game always has loaded (world_ipl.luau "Fire" and
+-- weapon_modes.luau flamethrower play it on PC). START_ENTITY_FIRE alone showed nothing on the player
+-- (reported 2026-12-20, issue #5), so Burn mode and Ghost rider wear this effect too.
+local CORE_ASSET = 0xC27BFEA1 -- joaat("core")
+local FIRE_FX = "ent_amb_fire_torch"
+local TWO32 = 4294967296
+-- Ghost rider trail: script fires (Kerosene sandbox.cpp Fire Trail call), each put out after a while.
+local TRAIL_MAX = 12
+local TRAIL_LIFE = 6
 local EXP_AIR = 52 -- EXP_TAG_DIR_AIR (Smash shock wave)
 
 -- Damage pack names for "Damage pack #". The PS5 slider indexes the game's own table of
@@ -56,6 +64,13 @@ local CARPET_MODEL = "prop_am_rug_ky35_01a" -- a rug of the game's prop list (do
 local MAX_FLOAT_CARS = 8
 
 ----------------------------------------------------------------------------- flights (Superman, Jetpack)
+
+-- Puts the entity's own coordinates (what GET_ENTITY_COORDS reads) at x, y, z. C.teleport uses
+-- SET_ENTITY_COORDS, which adds a height offset for peds: reading the position back each tick and
+-- placing it again made Walk on air / Magic carpet climb by themselves (found 2026-12-21).
+local function place(ent: string, x: number, y: number, z: number)
+    pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ent, x, y, z, false, false, false, 0.0)
+end
 
 local function flight_end(ped: string?)
     local f = st.flying
@@ -120,6 +135,31 @@ local function flight_tick(dt: number, kind: string)
         vx = (fx * fwd + sx * side) * speed
         vy = (fy * fwd + sy * side) * speed
         vz = up * (if fast then 12 else 6)
+    end
+    -- The ped's own movement overrides a velocity set on it (Superman rose 1.5 m and crept forward,
+    -- reported 2026-12-20, issue #5), so the position is moved by velocity * dt as No clip does; the
+    -- velocity is set too, for the fall pose and the speed the game reads.
+    local ax, ay, az = C.coords(ped)
+    if ax ~= nil then
+        if f.x == nil or (ax - f.x) ^ 2 + (ay - f.y) ^ 2 + (az - f.z) ^ 2 > 16 then
+            f.x, f.y, f.z = ax, ay, az -- pushed or teleported away: carry on from where you are
+        end
+        local d = clamp(dt, 0, 0.1)
+        f.x += vx * d
+        f.y += vy * d
+        f.z += vz * d
+        if vx ~= 0 or vy ~= 0 or vz ~= 0 then
+            pcall(vise.native.call, "STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", f.x, f.y, f.z)
+        end
+        -- never below the ground you are over (flying down would otherwise go through the map)
+        if vz <= 0 then
+            local gz = C.ground_z(f.x, f.y, f.z + 2.0)
+            if gz ~= nil and f.z < gz + 1.0 then
+                f.z = gz + 1.0
+            end
+        end
+        -- also while idle: the ped would otherwise fall (its own physics ignores "no gravity")
+        place(ped, f.x, f.y, f.z)
     end
     C.set_velocity(ped, vx, vy, vz)
     if fwd ~= 0 or side ~= 0 then
@@ -209,7 +249,29 @@ local function walk_tick(dt: number)
     end
     local vx, vy, _ = C.velocity(ped)
     local vz = clamp((w.target - z) * 6.0, -8, 8)
-    C.set_velocity(ped, vx, vy, vz)
+    -- the height is moved by position (a velocity set on the ped is overridden by its own movement:
+    -- Magic carpet and Walk on air barely lifted, reported 2026-12-20, issue #5); sideways it is the
+    -- game's walking, read from where the ped is now
+    local nx, ny = x, y
+    if mode == "air" then
+        -- the game does not walk a ped that stands on nothing: stick / W A S D carry you along the camera
+        local fwd, side, _, fast = C.fly_input()
+        if fwd ~= 0 or side ~= 0 then
+            local _, yaw = C.cam_rot()
+            local sp = (if fast then 20 else 8) * dt
+            nx += (-math.sin(yaw) * fwd + math.cos(yaw) * side) * sp
+            ny += (math.cos(yaw) * fwd + math.sin(yaw) * side) * sp
+            pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, yaw)
+        end
+    end
+    if nx ~= x or ny ~= y or math.abs(w.target - z) > 0.05 then
+        place(ped, nx, ny, z + vz * dt)
+    end
+    if mode == "air" then
+        C.set_velocity(ped, 0, 0, 0) -- all of the movement is the position above
+    else
+        C.set_velocity(ped, vx, vy, vz)
+    end
 end
 
 local function carpet_remove()
@@ -452,14 +514,15 @@ local function aura_tick()
             r, g, b = 30, 60, 255
         end
     end
-    C.light(x, y, z + 1.0, r, g, b, C.val(rows.aura_range, 6) + 0.0, 6.0)
+    local range = C.val(rows.aura_range, 6) + 0.0
+    C.light(x, y, z + 1.0, r, g, b, range, 70.0 + range * 2)
 end
 
 ----------------------------------------------------------------------------- fast swim
 
 local SWIM_MULT = { 1, 2, 3, 4 }
 
-local function swim_tick()
+local function swim_tick(dt: number)
     local mult = SWIM_MULT[C.val(rows.fast_swim, 1)] or 1
     if mult <= 1 then
         return
@@ -478,9 +541,97 @@ local function swim_tick()
         local k = math.min(target, hs + 1.5) / hs
         C.set_velocity(ped, vx * k, vy * k, vz)
     end
+    -- the swimming ped keeps its own speed whatever velocity is set (reported 2026-12-20, issue #5):
+    -- the extra distance is added to the position, sideways only
+    local x, y, z = C.coords(ped)
+    if x ~= nil then
+        local extra = (mult - 1) * hs * clamp(dt, 0.01, 0.1)
+        place(ped, x + vx / hs * extra, y + vy / hs * extra, z)
+    end
 end
 
 ----------------------------------------------------------------------------- fire (burn mode, ghost rider)
+
+local function s32(h: number): number
+    if h >= 2147483648 then
+        return h - TWO32
+    end
+    return h
+end
+
+-- Looped flames on an entity: on a ped one at the hips and one at the chest, on a vehicle one at each
+-- wheel. Started again when the entity changes (on foot / in a car / new ped).
+local function body_fx_stop()
+    local b = st.body_fx
+    st.body_fx = nil
+    if b == nil then
+        return
+    end
+    for _, h in ipairs(b.fx) do
+        pcall(vise.native.call, "GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32->", h)
+        pcall(vise.native.call, "GRAPHICS::REMOVE_PARTICLE_FX", "i32->", h)
+    end
+end
+
+local function body_fx_tick(ent: string, is_vehicle: boolean)
+    local b = st.body_fx
+    if b ~= nil and b.ent == ent then
+        if not every("bodyfx.check", 2.0) then
+            return
+        end
+        -- the game can drop a looped effect (cutscene, streaming): start them again
+        local alive = #b.fx > 0
+        for _, h in ipairs(b.fx) do
+            local ok, e = pcall(vise.native.call, "GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "i32->b", h)
+            if ok and e ~= true then
+                alive = false
+            end
+        end
+        if alive then
+            return
+        end
+    end
+    body_fx_stop()
+    local okl, loaded = pcall(vise.native.call, "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "u32->b", CORE_ASSET)
+    if not okl or loaded ~= true then
+        pcall(vise.native.call, "STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", CORE_ASSET)
+        return
+    end
+    local spots = if is_vehicle
+        then {
+            { -0.85, 1.3, -0.3, 2.2 }, { 0.85, 1.3, -0.3, 2.2 }, { -0.85, -1.3, -0.3, 2.2 }, { 0.85, -1.3, -0.3, 2.2 },
+            { 0.0, 0.0, 0.2, 2.0 },
+        }
+        else { { 0.0, 0.0, -0.75, 1.8 }, { 0.0, 0.0, -0.2, 2.0 }, { 0.0, 0.0, 0.35, 1.8 }, { 0.0, 0.0, 0.75, 1.4 } }
+    local list = {}
+    for _, o in ipairs(spots) do
+        pcall(vise.native.call, "GRAPHICS::USE_PARTICLE_FX_ASSET", "u32->", CORE_ASSET)
+        local ok, h = pcall(vise.native.call, "GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32,h,v3,v3,f32,b,b,b,b,i32->i32",
+            s32(vise.joaat(FIRE_FX)), ent, o[1], o[2], o[3], 0.0, 0.0, 0.0, o[4], false, false, false, false, 0)
+        if ok and type(h) == "number" and h > 0 then
+            table.insert(list, h)
+        end
+    end
+    st.body_fx = { ent = ent, fx = list }
+    if L.ped_changed() or (st.body_fx_logged or 0) < 3 then
+        st.body_fx_logged = (st.body_fx_logged or 0) + 1
+        L.log(string.format("burn fx: %d flames on the %s", #list, if is_vehicle then "vehicle" else "ped"))
+    end
+end
+
+local function trail_out(all: boolean)
+    local list = st.trail
+    if list == nil then
+        return
+    end
+    local t = now()
+    while #list > 0 and (all or #list > TRAIL_MAX or t - list[1].at > TRAIL_LIFE) do
+        local f = table.remove(list, 1)
+        if f ~= nil then
+            pcall(vise.native.call, "FIRE::STOP_FIRE_IN_RANGE", "v3,f32->", f.x, f.y, f.z, 1.5)
+        end
+    end
+end
 
 local function keep_burning(ped: string)
     local ok, burning = pcall(vise.native.call, "FIRE::IS_ENTITY_ON_FIRE", "h->b", ped)
@@ -493,6 +644,8 @@ local function stop_burning()
     if C.on(rows.burn) or C.on(rows.ghost) then
         return
     end
+    body_fx_stop()
+    trail_out(true)
     for _, p in ipairs(C.peds_to_reset()) do
         pcall(vise.native.call, "FIRE::STOP_ENTITY_FIRE", "h,b,b->", p, false, false)
     end
@@ -513,9 +666,15 @@ local function ghost_trail()
     if x == nil then
         return
     end
-    local back = if ent == ped then 1.2 else 3.0
-    -- a flame burst with no damage scale: fire on the road behind you
-    C.explode(x - vx / hs * back, y - vy / hs * back, z - 0.8, EXP_FLAME_BURST, 0.0, false, false, 0.0)
+    local back = if ent == ped then 1.5 else 3.5
+    -- a script fire on the road behind you (the old zero-damage flame explosion showed nothing on PC)
+    local fx, fy, fz = x - vx / hs * back, y - vy / hs * back, z - (if ent == ped then 0.9 else 0.5)
+    local ok = pcall(vise.native.call, "FIRE::START_SCRIPT_FIRE", "v3,f32,u64,f32,i32->i32", fx, fy, fz, 25.0, 0, 1.0, 0)
+    if ok then
+        st.trail = st.trail or {}
+        table.insert(st.trail, { x = fx, y = fy, z = fz, at = now() })
+    end
+    trail_out(false)
 end
 
 ----------------------------------------------------------------------------- body, look, sound
@@ -721,11 +880,16 @@ local function build_abilities()
             C.want_proofs("burn", C.PROOF_FIRE)
         end,
         on_tick = function(_dt, _row)
-            if L.ped_changed() or every("burn.keep", 1.0) then
-                local ped = L.ped()
-                if ped ~= nil then
-                    keep_burning(ped)
-                end
+            local ped = L.ped()
+            if ped == nil then
+                return
+            end
+            if not C.on(rows.ghost) then
+                local v = L.vehicle(ped)
+                body_fx_tick(v or ped, v ~= nil)
+            end
+            if (L.ped_changed() or every("burn.keep", 1.0)) and not C.in_vehicle(ped) then
+                keep_burning(ped)
             end
         end,
         on_disable = function(_row)
@@ -750,7 +914,9 @@ local function build_abilities()
             if ped == nil then
                 return
             end
-            if (L.ped_changed() or every("ghost.fire", 1.0)) and not C.in_vehicle(ped) then
+            local v = L.vehicle(ped)
+            body_fx_tick(v or ped, v ~= nil)
+            if (L.ped_changed() or every("ghost.fire", 1.0)) and v == nil then
                 keep_burning(ped)
             end
             ghost_trail()
@@ -1182,7 +1348,7 @@ end
 M.reapply_invisible = nil :: any
 
 function M.tick(dt: number)
-    swim_tick()
+    swim_tick(dt)
     aura_tick()
     walk_tick(dt)
     local idx = C.val(rows.stance, 1)
@@ -1228,6 +1394,8 @@ function M.unload(_reason: string)
     st.glide = nil
     float_release(false)
     carpet_remove()
+    body_fx_stop()
+    trail_out(true)
     if ped ~= nil then
         local idx = st.stance_applied or 1
         if idx > 1 then

@@ -18,7 +18,7 @@ local ICON_BY_HASH: { [string]: string } = if icons_ok and type(icons_mod) == "t
 
 local L = {}
 
-L.VERSION = "0.7-pc.6"
+L.VERSION = "0.7-pc.7"
 L.back_closes = false -- Settings > Circle closes the menu
 L.TITLE = "Leonida"
 L.MAIN = "main"

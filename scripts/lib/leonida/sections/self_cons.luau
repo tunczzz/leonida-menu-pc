@@ -250,7 +250,10 @@ local function give_consumable(item: any)
     if landed then
         L.notify(string.format("%s x%d: in your inventory (%d)", name, amount, now_q))
     elseif okg then
-        L.notify(name .. ": the game took it but it isn't in your inventory")
+        -- Checked 2026-12-21 on 1.0.2.1: VISE::_GIVE_ITEM_TO_PED is the game's give-weapon task. For food,
+        -- drinks and other non-weapon items the game accepts the request, and the inventory count (read
+        -- with every fit mode and inventory id) stays 0. No documented native adds one (issue #4).
+        L.notify(name .. ": not possible on PC yet (the game does not add it to the inventory)")
     else
         L.notify("The game refused it")
     end
@@ -327,7 +330,7 @@ function M.build(Lapi: any)
                     elseif item.inv_only then
                         return "Goes to the inventory only (" .. to .. ")."
                     end
-                    return "Gives 'Amount' of it to " .. to .. "."
+                    return "Tries to give 'Amount' of it to " .. to .. ". On PC the game does not add food, drinks or items to the inventory yet (known issue); ammo and armour work."
                 end,
                 on_select = function(_row)
                     give_consumable(item)
